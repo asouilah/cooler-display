@@ -1,8 +1,12 @@
 [Unit]
 Description=Temperatures on the CPU cooler display
+StartLimitIntervalSec=0
 
 [Service]
-ExecStart=%h/.local/bin/cooler-display -c FFFFFF -b 60 -s c
+# Written by the settings window; the line below is used until then
+Environment="OPTIONS=-c FFFFFF -b 60 -s c"
+EnvironmentFile=-%E/cooler-display.conf
+ExecStart=%h/.local/bin/cooler-display $OPTIONS
 Restart=on-failure
 RestartSec=10
 Nice=19

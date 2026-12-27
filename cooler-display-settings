@@ -1,0 +1,169 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Settings window for cooler-display. Only runs while it is open."""
+import os
+import re
+import shlex
+import subprocess
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "io.github.asouilah.CoolerDisplay"
+UNIT = "cooler-display.service"
+CONF = os.path.join(GLib.get_user_config_dir(), "cooler-display.conf")
+VALUES = (("c", "CPU temperature"), ("C", "CPU usage"),
+          ("g", "GPU temperature"), ("G", "GPU usage"))
+
+
+def systemctl(*args):
+    return subprocess.run(["systemctl", "--user", *args],
+                          capture_output=True, text=True)
+
+
+def load():
+    """Read the saved options; anything missing or invalid gets the default."""
+    s = {"c": "FFFFFF", "b": 60, "t": 4, "s": "c"}
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            m = re.search(r'^OPTIONS="?([^"\n]*)', f.read(), re.M)
+        w = shlex.split(m.group(1)) if m else []
+        got = {k[1:]: v for k, v in zip(w[::2], w[1::2])}
+        if re.fullmatch(r"[0-9A-Fa-f]{6}", got.get("c", "")):
+            s["c"] = got["c"].upper()
+        if re.fullmatch(r"[cCgG]+", got.get("s", "")):
+            s["s"] = got["s"]
+        if got.get("b", "").isdigit():
+            s["b"] = min(100, int(got["b"]))
+        if got.get("t", "").isdigit():
+            s["t"] = max(2, min(30, int(got["t"])))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save(s):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF + ".tmp", "w", encoding="utf-8") as f:
+        f.write('OPTIONS="-c {c} -b {b} -t {t} -s {s}"\n'.format(**s))
+    os.replace(CONF + ".tmp", CONF)
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Cooler Display",
+                         default_width=420, default_height=690)
+        self.timer = 0
+        s = load()
+        page = Adw.PreferencesPage()
+
+        group = Adw.PreferencesGroup()
+        self.power = Adw.SwitchRow(title="Display on",
+                                   subtitle="Also starts when you log in")
+        self.power.set_active(systemctl("is-active", UNIT).stdout.strip() == "active")
+        self.power.connect("notify::active", self.on_power)
+        group.add(self.power)
+        page.add(group)
+
+        group = Adw.PreferencesGroup(
+            title="Show", description="Pick more than one to take turns")
+        self.values = {}
+        for key, name in VALUES:
+            row = Adw.SwitchRow(title=name, active=key in s["s"])
+            row.connect("notify::active", self.on_value)
+            self.values[key] = row
+            group.add(row)
+        page.add(group)
+
+        group = Adw.PreferencesGroup(title="Look")
+        rgba = Gdk.RGBA()
+        rgba.parse("#" + s["c"])
+        self.color = Gtk.ColorDialogButton(
+            dialog=Gtk.ColorDialog(with_alpha=False), rgba=rgba,
+            valign=Gtk.Align.CENTER)
+        self.color.connect("notify::rgba", self.changed)
+        row = Adw.ActionRow(title="Color", activatable_widget=self.color)
+        row.add_suffix(self.color)
+        group.add(row)
+        self.bright = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 5)
+        self.bright.set_value(s["b"])
+        self.bright.set_size_request(190, -1)
+        self.bright.set_draw_value(True)
+        self.bright.set_value_pos(Gtk.PositionType.RIGHT)
+        self.bright.set_format_value_func(lambda _w, v: f"{v:.0f}%")
+        self.bright.connect("value-changed", self.changed)
+        row = Adw.ActionRow(title="Brightness")
+        row.add_suffix(self.bright)
+        group.add(row)
+        self.secs = Adw.SpinRow.new_with_range(2, 30, 2)
+        self.secs.set_title("Seconds per value")
+        self.secs.set_value(s["t"])
+        self.secs.connect("notify::value", self.changed)
+        group.add(self.secs)
+        page.add(group)
+
+        self.toasts = Adw.ToastOverlay(child=page)
+        view = Adw.ToolbarView(content=self.toasts)
+        view.add_top_bar(Adw.HeaderBar())
+        self.set_content(view)
+        self.update_secs()
+        self.connect("close-request", self.on_close)
+
+    def settings(self):
+        c = self.color.get_rgba()
+        return {"c": "%02X%02X%02X" % tuple(round(x * 255) for x in (c.red, c.green, c.blue)),
+                "b": round(self.bright.get_value()), "t": round(self.secs.get_value()),
+                "s": "".join(k for k, r in self.values.items() if r.get_active())}
+
+    def update_secs(self):
+        self.secs.set_sensitive(sum(r.get_active() for r in self.values.values()) > 1)
+
+    def on_value(self, row, _p):
+        if not any(r.get_active() for r in self.values.values()):
+            row.set_active(True)  # always keep one
+            self.toasts.add_toast(Adw.Toast(title="At least one value must be on"))
+            return
+        self.update_secs()
+        self.changed()
+
+    def changed(self, *_a):
+        """Wait until the user stops moving things, then apply once."""
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(500, self.apply)
+
+    def apply(self):
+        self.timer = 0
+        save(self.settings())
+        if self.power.get_active():
+            self.check(systemctl("restart", UNIT))
+        return GLib.SOURCE_REMOVE
+
+    def on_power(self, *_a):
+        self.check(systemctl("enable" if self.power.get_active() else "disable",
+                             "--now", UNIT))
+
+    def check(self, result):
+        if result.returncode:
+            self.toasts.add_toast(Adw.Toast(
+                title="Could not change the display service. Is it installed?"))
+
+    def on_close(self, *_a):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.apply()
+        return False
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == "__main__":
+    raise SystemExit(App().run(None))

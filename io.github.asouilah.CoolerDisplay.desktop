@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cooler Display
+Comment=Choose what your CPU cooler's display shows
+Exec=@BIN@/cooler-display-settings
+Icon=preferences-desktop-display
+Categories=Settings;HardwareSettings;
+Keywords=Thermalright;TRCC;temperature;cooler;

@@ -4,7 +4,7 @@ A tiny Linux program that shows your CPU temperature on a Thermalright cooler's
 3-digit display. It is a lightweight alternative to the Windows-only TRCC
 software for people who only want the numbers.
 
-- One small C file with no dependencies beyond the C library
+- One small C program with no dependencies beyond the C library, plus an optional settings window
 - Under 1 MB of RAM and about 0.06% of one CPU thread when showing CPU temperature (measured on a Ryzen 5 7600)
 - Runs as a sandboxed user service with no network access
 - Only writes to the display; it does not control fans or pumps
@@ -25,19 +25,36 @@ Check your USB ID with `lsusb | grep 0416:8001`.
 
 ## Install
 
-You need `gcc`, `make` and systemd.
+You need `git`, `gcc`, `make` and systemd. Then run these as your normal user:
 
 ```sh
-make
-sudo make install-udev   # lets your user access the display
-make install             # installs and starts the service, without sudo
+git clone https://github.com/asouilah/cooler-display.git
+cd cooler-display
+./install.sh
 ```
 
-Close any other program that controls the display first.
+It asks for your password once, to allow access to the display. After that it
+starts by itself every time you log in. Close any other program that controls
+the display first.
 
-## Options
+## Change what it shows
 
-Edit the `ExecStart` line in `~/.config/systemd/user/cooler-display.service`:
+Open **Cooler Display** from your app menu. You can turn the display on or off
+and pick the values, color and brightness. Changes apply right away.
+
+![Settings window](screenshot.png)
+
+The window needs Python 3 with GTK 4 and libadwaita (1.4 or newer), which
+many desktops already include. It only runs while it is open. The display
+works without it.
+
+## Options without the window
+
+Create `~/.config/cooler-display.conf` with one line:
+
+```
+OPTIONS="-c FFFFFF -b 60 -s c"
+```
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -47,15 +64,9 @@ Edit the `ExecStart` line in `~/.config/systemd/user/cooler-display.service`:
 | `-t SECONDS` | time per value, 2 or more | `4` |
 | `-n` | print the values and exit, without using the display | |
 
-The included service uses `-s c`, so it shows CPU temperature only. Showing GPU
-values loads the NVIDIA library and uses about 23 MB of RAM.
-
-Apply changes with:
-
-```sh
-systemctl --user daemon-reload
-systemctl --user restart cooler-display
-```
+Then run `systemctl --user restart cooler-display`. The service shows CPU
+temperature only until you change it. Showing GPU values loads the NVIDIA
+library and uses about 23 MB of RAM.
 
 ## Uninstall
 
