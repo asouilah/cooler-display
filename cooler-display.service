@@ -1,0 +1,23 @@
+[Unit]
+Description=Temperatures on the CPU cooler display
+
+[Service]
+ExecStart=%h/.local/bin/cooler-display -c FFFFFF -b 60 -s c
+Restart=on-failure
+RestartSec=10
+Nice=19
+# Hard limits, so it can never slow the PC down
+CPUQuota=5%
+MemoryMax=64M
+# Locked down: no network, no access to personal files, cannot gain rights
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/cooler-display
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=default.target

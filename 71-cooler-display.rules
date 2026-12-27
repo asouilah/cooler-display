@@ -1,0 +1,2 @@
+# Lets the logged-in user write to the Thermalright cooler display (0416:8001)
+KERNEL=="hidraw*", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="8001", TAG+="uaccess"
